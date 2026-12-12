@@ -3,6 +3,10 @@ import type { AddressInfo } from 'node:net'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { checkSessionLog } from '@deepseek-ai/dsh-session'
+import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
+import { ArraySessionData, SessionDataService } from '@deepseek-ai/dsh-session-data'
+import type { SessionData, SessionDataCreateOptions, SessionDataReadOptions, SessionDataWriteOptions } from '@deepseek-ai/dsh-session-data'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
@@ -81,8 +85,18 @@ afterEach(() => { requests = []; failWith = undefined; searchReleases = [release
 
 // ── Harness mount ──────────────────────────────────────────────────────────
 
+class MemorySessionData extends SessionDataService {
+  protected async createData(header: SessionHeader, options: SessionDataCreateOptions): Promise<SessionData> {
+    return new ArraySessionData(checkSessionLog(header.id, header, options.seed, options.inheritedEventCount, 'snapshot'), this)
+  }
+  async open(_id: SessionId, _options: SessionDataWriteOptions | SessionDataReadOptions): Promise<never> {
+    throw new Error('memory session data: open unsupported')
+  }
+}
+
 async function mount(config: ProwlarrPlugin.Config = {}) {
   const ctx = new Context()
+  await ctx.plugin(MemorySessionData)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
