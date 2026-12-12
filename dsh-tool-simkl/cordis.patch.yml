@@ -1,0 +1,15 @@
+# The dsh-tool-simkl bundle patch: public Simkl catalog discovery tools for
+# movies, TV shows, and anime (search, title details & recommendations,
+# episodes, trending charts, and release calendars).
+#
+#   dsh plugin --profile <name> add /path/to/dsh-tool-simkl
+#
+# Inserts only its own row. Requires the tool registry (`tools`), present in
+# every agent-running profile. Trending and calendar feeds work immediately
+# with zero configuration (`data.simkl.in`); search, title details, and episode
+# lookups use `clientId` or $SIMKL_CLIENT_ID (register free at
+# https://simkl.com/settings/developer/, no user OAuth token required).
+- insert:
+    - id: tool-simkl
+      name: 'dsh-tool-simkl'
+      config: {}
