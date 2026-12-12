@@ -1,0 +1,17 @@
+{
+  "name": "dsh-arrr",
+  "private": true,
+  "description": "Arrr media-discovery plugins extracted from deepseek-harness-web3-agent-stack: dsh-tool-gazelle (Gazelle music ontology/graph) and dsh-tool-prowlarr (Prowlarr indexer search). Each package is an independently installable dsh bundle; this root exists only for shared dev tooling.",
+  "type": "module",
+  "scripts": {
+    "build": "pnpm -r run build",
+    "typecheck": "pnpm -r --if-present run typecheck",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "tsdown": "0.23.7",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}
