@@ -1,0 +1,12 @@
+# The dsh-tool-tag bundle patch: video tagging tools (VLM tags + segments).
+#
+#   dsh plugin --profile <name> add /path/to/dsh-tool-tag
+#
+# Inserts only its own row. Requires the tool registry (`tools`), present in
+# every agent-running profile. The VLM key falls back to env; keep it out of
+# this file: $VLM_API_KEY (also $VLM_BASE_URL, $VLM_MODEL, $TAG_STORE_DIR).
+# Requires ffmpeg/ffprobe on PATH for frame sampling.
+- insert:
+    - id: tool-tag
+      name: 'dsh-tool-tag'
+      config: {}

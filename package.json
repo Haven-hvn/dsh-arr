@@ -1,7 +1,7 @@
 {
   "name": "dsh-arrr",
   "private": true,
-  "description": "Arrr media-discovery plugins extracted from deepseek-harness-web3-agent-stack: dsh-tool-gazelle (Gazelle music ontology/graph), dsh-tool-prowlarr (Prowlarr indexer search), dsh-tool-simkl (Simkl movies/TV/anime public catalog discovery), and dsh-tool-download (download_file/download_status/list_downloads: magnet, URL, or Prowlarr release to local files via torrent clients). Each package is an independently installable dsh bundle; this root exists only for shared dev tooling.",
+  "description": "Arrr media-discovery plugins extracted from deepseek-harness-web3-agent-stack: dsh-tool-gazelle (Gazelle music ontology/graph), dsh-tool-prowlarr (Prowlarr indexer search), dsh-tool-simkl (Simkl movies/TV/anime public catalog discovery), and dsh-tool-download (download_file/download_status/list_downloads: magnet, URL, or Prowlarr release to local files via torrent clients), and dsh-tool-tag (tag_video/tag_status/list_tag_jobs/cancel_tag_job: long-running VLM video tagging jobs on local files). Each package is an independently installable dsh bundle; this root exists only for shared dev tooling.",
   "type": "module",
   "scripts": {
     "build": "pnpm -r run build",
