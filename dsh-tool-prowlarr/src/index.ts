@@ -234,7 +234,9 @@ export function formatSearch(value: {
     const facts = [`indexer: ${release.indexer} (#${release.indexerId})`]
     if (release.publishDate !== undefined) facts.push(`published: ${release.publishDate}`)
     if (release.size !== undefined) facts.push(`size: ${formatSize(release.size)}`)
-    if (release.seeders !== undefined) facts.push(`seeders: ${release.seeders}`)
+    if (release.seeders !== undefined) {
+      facts.push(release.seeders === 0 ? 'seeders: 0 (no seeders — likely dead)' : `seeders: ${release.seeders}`)
+    }
     if (release.grabs !== undefined) facts.push(`grabs: ${release.grabs}`)
     if (release.categories.length > 0) facts.push(`categories: ${release.categories.map(c => `${c.name} (${c.id})`).join(', ')}`)
     lines.push(`   ${facts.join(' · ')}`)
@@ -271,6 +273,27 @@ export function formatIndexers(indexers: readonly ProwlarrIndexer[]): string {
 /** Throw a validation failure the model can act on. */
 function invalid(message: string): never {
   throw new ProwlarrError(message, 'PROWLARR_INVALID_REQUEST')
+}
+
+/**
+ * Order releases so live torrents (`seeders > 0`, highest first) precede
+ * non-torrent / unknown-seeder releases (`seeders === undefined`), and dead
+ * torrents (`seeders === 0`) are demoted to the bottom. Preserves Prowlarr's
+ * original order on ties.
+ */
+export function sortReleasesBySeeders(releases: readonly ProwlarrRelease[]): ProwlarrRelease[] {
+  const rank = (r: ProwlarrRelease): number => {
+    if (r.seeders === undefined) return 1
+    return r.seeders > 0 ? 0 : 2
+  }
+  return [...releases].sort((a, b) => {
+    const diff = rank(a) - rank(b)
+    if (diff !== 0) return diff
+    if (a.seeders !== undefined && b.seeders !== undefined && a.seeders !== b.seeders) {
+      return b.seeders - a.seeders
+    }
+    return 0
+  })
 }
 
 /** Bound model-provided text for ops logs (length stays visible). */
@@ -381,7 +404,7 @@ export function createTools(client: ProwlarrClient, config: ResolvedConfig): [To
         limit: effectiveLimit,
         ...args.offset !== undefined ? { offset: args.offset } : {},
       }, exec.signal)
-      const page = releases.slice(0, effectiveLimit)
+      const page = sortReleasesBySeeders(releases).slice(0, effectiveLimit)
       // Mint server-side refs so the model passes a short token instead of
       // transcribing ~330 opaque characters (one wrong char fails the
       // download). Hits without links get no ref.

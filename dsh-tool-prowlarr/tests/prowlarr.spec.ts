@@ -468,3 +468,19 @@ describe('indexer backoff visibility', () => {
     expect(textOf(result)).toContain('backed off indexer(s) #4')
   })
 })
+
+describe('seeder ordering and dead-torrent labeling', () => {
+  it('ranks live torrents by seeders descending, then unknown, then 0-seeder dead torrents', async () => {
+    searchReleases = [
+      { ...release(1), title: 'Dead Release', seeders: 0 },
+      { ...release(2), title: 'Usenet Release', seeders: null },
+      { ...release(3), title: 'Low Seeds', seeders: 3 },
+      { ...release(4), title: 'High Seeds', seeders: 42 },
+    ]
+    const { call } = await mount()
+    const result = await call('prowlarr_search', { query: 'test album' })
+    const titles = (result.value as { results: { title: string }[] }).results.map(r => r.title)
+    expect(titles).toEqual(['High Seeds', 'Low Seeds', 'Usenet Release', 'Dead Release'])
+    expect(textOf(result)).toContain('seeders: 0 (no seeders — likely dead)')
+  })
+})
