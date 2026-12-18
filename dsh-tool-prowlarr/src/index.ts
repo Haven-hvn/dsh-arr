@@ -49,6 +49,8 @@ export const DEFAULT_LIMIT = 25
 export const DEFAULT_MAX_LIMIT = 100
 /** Searches fan out to every selected indexer, so the default budget is generous. */
 export const DEFAULT_TIMEOUT_MS = 60_000
+/** Minimum pause between consecutive searches so parallel tool calls do not trip private-indexer rate limits. */
+export const DEFAULT_MIN_SEARCH_INTERVAL_MS = 1_500
 
 /** Plugin configuration. Every field is optional. */
 export interface Config {
@@ -70,6 +72,8 @@ export interface Config {
   maxLimit?: number
   /** Per-request timeout in milliseconds. */
   timeoutMs?: number
+  /** Minimum delay in milliseconds between consecutive searches (default 1500; 0 disables the delay). */
+  minSearchIntervalMs?: number
   /** Only these indexer ids may be searched or listed. Empty = no restriction. */
   allowedIndexerIds?: number[]
 }
@@ -86,6 +90,7 @@ export const Config: z<Config> = z.object({
   defaultLimit: z.natural().min(1),
   maxLimit: z.natural().min(1),
   timeoutMs: z.natural().min(1),
+  minSearchIntervalMs: z.natural(),
   allowedIndexerIds: z.array(z.natural()),
 })
 
@@ -100,6 +105,7 @@ export interface ResolvedConfig {
   defaultLimit: number
   maxLimit: number
   timeoutMs: number
+  minSearchIntervalMs: number
   allowedIndexerIds: number[]
 }
 
@@ -121,6 +127,7 @@ export function resolveConfig(config: Config, env: (name: string) => string | un
     defaultLimit: Math.min(config.defaultLimit ?? DEFAULT_LIMIT, maxLimit),
     maxLimit,
     timeoutMs: config.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    minSearchIntervalMs: config.minSearchIntervalMs ?? DEFAULT_MIN_SEARCH_INTERVAL_MS,
     allowedIndexerIds: config.allowedIndexerIds ?? [],
   }
 }
@@ -387,7 +394,12 @@ export function apply(ctx: Context, config: Config): void {
     const value = environment.get(name)?.value
     return value !== undefined && value !== '' ? value : undefined
   })
-  const client = new ProwlarrClient({ baseUrl: resolved.baseUrl, apiKey: resolved.apiKey, timeoutMs: resolved.timeoutMs })
+  const client = new ProwlarrClient({
+    baseUrl: resolved.baseUrl,
+    apiKey: resolved.apiKey,
+    timeoutMs: resolved.timeoutMs,
+    minSearchIntervalMs: resolved.minSearchIntervalMs,
+  })
   if (!client.configured()) {
     console.warn(`[tool-prowlarr] Prowlarr is not configured (set apiKey or ${API_KEY_ENV}); tools will report PROWLARR_NOT_CONFIGURED`)
   }

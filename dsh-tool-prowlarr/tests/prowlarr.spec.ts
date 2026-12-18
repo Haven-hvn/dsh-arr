@@ -101,7 +101,7 @@ async function mount(config: ProwlarrPlugin.Config = {}) {
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(NativeToolRegistry)
-  await ctx.plugin(ProwlarrPlugin, { baseUrl, apiKey: KEY, ...config })
+  await ctx.plugin(ProwlarrPlugin, { baseUrl, apiKey: KEY, minSearchIntervalMs: 0, ...config })
   let n = 0
   const call = async (name: string, args: unknown) => {
     const batch = await ctx.tools.execute({
@@ -390,5 +390,44 @@ describe('ops-log text bound', () => {
   it('passes short text through and bounds long text with length', () => {
     expect(ProwlarrPlugin.logText('zerotones')).toBe('zerotones')
     expect(ProwlarrPlugin.logText('x'.repeat(100))).toBe(`${'x'.repeat(80)}… (100 chars)`)
+  })
+})
+
+describe('search pacing', () => {
+  it('defaults minSearchIntervalMs to 1500ms and allows 0', () => {
+    expect(resolveConfig({}, () => undefined).minSearchIntervalMs).toBe(ProwlarrPlugin.DEFAULT_MIN_SEARCH_INTERVAL_MS)
+    expect(resolveConfig({ minSearchIntervalMs: 0 }, () => undefined).minSearchIntervalMs).toBe(0)
+  })
+
+  it('serializes concurrent searches and spaces them by minSearchIntervalMs', async () => {
+    const timestamps: number[] = []
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      timestamps.push(Date.now())
+      return new Response(JSON.stringify([release(1)]), { status: 200, headers: { 'content-type': 'application/json' } })
+    }))
+    const client = new ProwlarrClient({ baseUrl, apiKey: KEY, timeoutMs: 5_000, minSearchIntervalMs: 40 })
+    await Promise.all([
+      client.search({ query: 'one', type: 'music' }),
+      client.search({ query: 'two', type: 'music' }),
+      client.search({ query: 'three', type: 'music' }),
+    ])
+    expect(timestamps).toHaveLength(3)
+    expect(timestamps[1]! - timestamps[0]!).toBeGreaterThanOrEqual(30)
+    expect(timestamps[2]! - timestamps[1]!).toBeGreaterThanOrEqual(30)
+  })
+
+  it('aborts a queued search immediately without blocking later searches', async () => {
+    const queries: string[] = []
+    const client = new ProwlarrClient({ baseUrl, apiKey: KEY, timeoutMs: 5_000, minSearchIntervalMs: 80 })
+    const ac = new AbortController()
+    const first = client.search({ query: 'first', type: 'music' })
+    const second = client.search({ query: 'second', type: 'music' }, ac.signal)
+    const third = client.search({ query: 'third', type: 'music' })
+    ac.abort(new Error('cancel-second'))
+    await expect(second).rejects.toMatchObject({ code: 'PROWLARR_ABORTED' })
+    await first
+    await third
+    for (const req of requests) queries.push(new URL(req.url!, 'http://x').searchParams.get('query') ?? '')
+    expect(queries).toEqual(['first', 'third'])
   })
 })

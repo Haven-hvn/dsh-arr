@@ -51,6 +51,8 @@ export interface ProwlarrClientOptions {
   apiKey: string
   /** Per-request timeout in milliseconds. */
   timeoutMs: number
+  /** Minimum delay in milliseconds between consecutive `search()` calls (0 = no delay, still serialized). */
+  minSearchIntervalMs?: number
 }
 
 /**
@@ -187,6 +189,9 @@ export function mapRelease(wire: ProwlarrWireRelease, apiKey: string): ProwlarrR
 
 /** Read-only Prowlarr v1 client. */
 export class ProwlarrClient {
+  private searchChain: Promise<void> = Promise.resolve()
+  private lastSearchEndMs = 0
+
   constructor(private readonly options: ProwlarrClientOptions) {}
 
   /** Whether the client has enough configuration to make a request. */
@@ -210,22 +215,79 @@ export class ProwlarrClient {
   /**
    * `GET /api/v1/search`, normalized. Prowlarr fans out to the selected
    * indexers (all enabled indexers when `indexerIds` is absent).
+   * Concurrent calls are serialized and paced by `minSearchIntervalMs` so
+   * parallel tool calls do not trip upstream private-indexer rate limits.
    * @param request - resolved search request.
    * @param signal - caller cancellation.
    * @returns normalized releases in Prowlarr's order.
    */
   async search(request: ProwlarrSearchRequest, signal?: AbortSignal): Promise<ProwlarrRelease[]> {
-    const params = new URLSearchParams({ query: request.query, type: request.type })
-    // ASP.NET binds List<int> from repeated keys.
-    for (const id of request.indexerIds ?? []) params.append('indexerIds', String(id))
-    for (const category of request.categories ?? []) params.append('categories', String(category))
-    if (request.limit !== undefined) params.set('limit', String(request.limit))
-    if (request.offset !== undefined) params.set('offset', String(request.offset))
-    const body = await this.get('/api/v1/search', params, signal)
-    if (!Array.isArray(body)) throw new ProwlarrError('Prowlarr returned a non-array search result', 'PROWLARR_BAD_RESPONSE')
-    return (body as ProwlarrWireRelease[])
-      .map(release => mapRelease(release, this.options.apiKey))
-      .filter((release): release is ProwlarrRelease => release !== undefined)
+    return await this.enqueueSearch(async () => {
+      const params = new URLSearchParams({ query: request.query, type: request.type })
+      // ASP.NET binds List<int> from repeated keys.
+      for (const id of request.indexerIds ?? []) params.append('indexerIds', String(id))
+      for (const category of request.categories ?? []) params.append('categories', String(category))
+      if (request.limit !== undefined) params.set('limit', String(request.limit))
+      if (request.offset !== undefined) params.set('offset', String(request.offset))
+      const body = await this.get('/api/v1/search', params, signal)
+      if (!Array.isArray(body)) throw new ProwlarrError('Prowlarr returned a non-array search result', 'PROWLARR_BAD_RESPONSE')
+      return (body as ProwlarrWireRelease[])
+        .map(release => mapRelease(release, this.options.apiKey))
+        .filter((release): release is ProwlarrRelease => release !== undefined)
+    }, signal)
+  }
+
+  /** Serialize searches FIFO and enforce `minSearchIntervalMs` between consecutive calls. */
+  private enqueueSearch<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const prev = this.searchChain
+    let release!: () => void
+    this.searchChain = new Promise<void>((resolve) => { release = resolve })
+
+    const run = async (): Promise<T> => {
+      try {
+        if (signal?.aborted === true) {
+          throw new ProwlarrError('Prowlarr request aborted', 'PROWLARR_ABORTED', { cause: signal.reason })
+        }
+        const interval = this.options.minSearchIntervalMs ?? 0
+        if (interval > 0 && this.lastSearchEndMs > 0) {
+          const waitMs = this.lastSearchEndMs + interval - Date.now()
+          if (waitMs > 0) await sleepAbortable(waitMs, signal)
+        }
+        try {
+          return await fn()
+        } finally {
+          this.lastSearchEndMs = Date.now()
+        }
+      } finally {
+        release()
+      }
+    }
+
+    if (signal === undefined) return prev.then(run)
+    return new Promise<T>((resolve, reject) => {
+      if (signal.aborted) {
+        void prev.then(() => { release() })
+        reject(new ProwlarrError('Prowlarr request aborted', 'PROWLARR_ABORTED', { cause: signal.reason }))
+        return
+      }
+      let settled = false
+      const onAbort = (): void => {
+        if (settled) return
+        settled = true
+        reject(new ProwlarrError('Prowlarr request aborted', 'PROWLARR_ABORTED', { cause: signal.reason }))
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      prev.then(run).then(
+        (value) => {
+          signal.removeEventListener('abort', onAbort)
+          if (!settled) { settled = true; resolve(value) }
+        },
+        (error: unknown) => {
+          signal.removeEventListener('abort', onAbort)
+          if (!settled) { settled = true; reject(error) }
+        },
+      )
+    })
   }
 
   /** One authenticated GET returning parsed JSON; every failure is a {@link ProwlarrError}. */
@@ -284,6 +346,24 @@ export class ProwlarrClient {
         ?? new ProwlarrError('Prowlarr returned an unparseable response body', 'PROWLARR_BAD_RESPONSE', { cause: error })
     }
   }
+}
+
+/** Sleep for `ms` milliseconds, rejecting immediately with `PROWLARR_ABORTED` if `signal` aborts. */
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted === true) {
+    return Promise.reject(new ProwlarrError('Prowlarr request aborted', 'PROWLARR_ABORTED', { cause: signal.reason }))
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      reject(new ProwlarrError('Prowlarr request aborted', 'PROWLARR_ABORTED', { cause: signal?.reason }))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 /** Extract a human-readable message from Prowlarr's error envelopes. */
