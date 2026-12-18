@@ -112,6 +112,22 @@ export interface ProwlarrRelease {
   categories: ProwlarrCategory[]
 }
 
+/** `IndexerStatusResource` subset returned by `GET /api/v1/indexerstatus`. */
+export interface ProwlarrWireIndexerStatus {
+  indexerId?: number
+  initialFailure?: string | null
+  mostRecentFailure?: string | null
+  escalationLevel?: number
+  disabledTill?: string | null
+}
+
+/** One temporarily backed-off indexer, normalized. */
+export interface ProwlarrIndexerBackoff {
+  indexerId: number
+  disabledTill: string
+  escalationLevel?: number
+}
+
 /** Fully resolved search request sent to Prowlarr. */
 export interface ProwlarrSearchRequest {
   query: string

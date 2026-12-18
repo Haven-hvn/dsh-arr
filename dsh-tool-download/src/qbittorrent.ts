@@ -203,8 +203,12 @@ export class QBittorrentClient {
         files: [],
       }
     }
-    if (QUEUED_STATES.has(state)) return { state: 'queued', progress, files: [] }
-    return { state: 'downloading', progress, files: [] }
+    const seeds = Number(item['num_seeds'] ?? 0) || 0
+    const leechs = Number(item['num_leechs'] ?? 0) || 0
+    const peers = Math.max(0, seeds + leechs)
+    const stalled = state === 'stalledDL'
+    if (QUEUED_STATES.has(state)) return { state: 'queued', progress, files: [], peers }
+    return { state: 'downloading', progress, files: [], stalled, peers }
   }
 
   /** Short description of the backend when reachable. */

@@ -82,6 +82,8 @@ export const DEFAULT_PROWLARR_URL = 'http://localhost:9696'
 export const DEFAULT_TOOL_PREFIX = 'download'
 export const DEFAULT_DOWNLOAD_DIR = './downloads'
 export const DEFAULT_USER_AGENT = 'dsh-tool-download/0.1.0'
+/** Fail a `0%` / `0`-peer stalled torrent after 3 minutes so the watcher wakes the agent. */
+export const DEFAULT_STALL_TIMEOUT_MS = 180_000
 
 /** Plugin configuration. Every field is optional; flat by stack convention. */
 export interface Config {
@@ -153,6 +155,8 @@ export interface Config {
    * `0` disables push; pull still carries all work.
    */
   watcherPollMs?: number
+  /** Fail a `0%` / `0`-peer stalled torrent after this many ms (default 180000; 0 disables). */
+  stallTimeoutMs?: number
 }
 
 const TOOL_PREFIX_PATTERN = /^[a-z][a-z0-9_]{0,31}$/
@@ -193,6 +197,7 @@ export const Config: z<Config> = z.object({
   defaultWaitMs: z.number().step(1).min(0),
   maxWaitMs: z.number().step(1).min(0),
   watcherPollMs: z.number().step(1).min(0),
+  stallTimeoutMs: z.number().step(1).min(0),
 })
 
 /** Fully defaulted configuration used by the tools. */
@@ -232,6 +237,7 @@ export interface ResolvedConfig {
   defaultWaitMs: number
   maxWaitMs: number
   watcherPollMs: number
+  stallTimeoutMs: number
 }
 
 const SELECT_MODES: ReadonlyArray<string> = ['all', 'largest']
@@ -295,6 +301,7 @@ export function resolveConfig(config: Config, env: (name: string) => string | un
     defaultWaitMs: config.defaultWaitMs ?? 30_000,
     maxWaitMs: config.maxWaitMs ?? 280_000,
     watcherPollMs: config.watcherPollMs ?? 10_000,
+    stallTimeoutMs: config.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS,
   }
 }
 
@@ -327,6 +334,7 @@ export function createService(config: ResolvedConfig): DownloadService {
     pollIntervalMs: config.pollIntervalMs,
     defaultWaitMs: config.defaultWaitMs,
     maxWaitMs: config.maxWaitMs,
+    stallTimeoutMs: config.stallTimeoutMs,
   }
   if (config.qbittorrentUrl !== '') {
     options.qbittorrent = {
@@ -373,6 +381,8 @@ const downloadResultSchema = {
     files: { type: 'array', items: downloadedFileSchema, required: true },
     error: { type: 'string' },
     backend: { type: 'string', description: 'qbittorrent, transmission, or absent for direct fetches' },
+    stalled: { type: 'boolean', description: 'True when the torrent backend reports a stalled download (e.g. stalledDL)' },
+    peers: { type: 'integer', description: 'Active connected peers/seeders reported by the torrent backend' },
   },
 } as const
 

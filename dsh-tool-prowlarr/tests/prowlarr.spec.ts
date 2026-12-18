@@ -431,3 +431,40 @@ describe('search pacing', () => {
     expect(queries).toEqual(['first', 'third'])
   })
 })
+
+describe('indexer backoff visibility', () => {
+  it('maps only future disabledTill entries', () => {
+    const now = Date.parse('2026-12-17T14:30:00Z')
+    expect(ProwlarrPlugin.mapIndexerStatus({ indexerId: 4, disabledTill: '2026-12-17T14:58:00Z', escalationLevel: 2 }, now)).toEqual({
+      indexerId: 4,
+      disabledTill: '2026-12-17T14:58:00Z',
+      escalationLevel: 2,
+    })
+    expect(ProwlarrPlugin.mapIndexerStatus({ indexerId: 4, disabledTill: '2026-12-17T14:00:00Z' }, now)).toBeUndefined()
+    expect(ProwlarrPlugin.mapIndexerStatus({ indexerId: 4, disabledTill: null }, now)).toBeUndefined()
+  })
+
+  it('surfaces backed-off indexers when search returns empty', async () => {
+    const future = new Date(Date.now() + 25 * 60 * 1000).toISOString()
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/api/v1/search')) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      if (url.pathname.endsWith('/api/v1/indexerstatus')) {
+        return new Response(JSON.stringify([{ indexerId: 4, disabledTill: future, escalationLevel: 1 }]), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }))
+    const { call } = await mount()
+    const result = await call('prowlarr_search', { query: 'rate limited album' })
+    expect(result.value).toMatchObject({
+      results: [],
+      backedOffIndexers: [{ indexerId: 4, disabledTill: future, escalationLevel: 1 }],
+    })
+    expect(textOf(result)).toContain('backed off indexer(s) #4')
+  })
+})

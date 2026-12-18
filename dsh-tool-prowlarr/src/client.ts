@@ -17,11 +17,13 @@ import type {
   ProwlarrCategory,
   ProwlarrErrorCode,
   ProwlarrIndexer,
+  ProwlarrIndexerBackoff,
   ProwlarrRelease,
   ProwlarrSearchRequest,
   ProwlarrSearchType,
   ProwlarrWireCategory,
   ProwlarrWireIndexer,
+  ProwlarrWireIndexerStatus,
   ProwlarrWireRelease,
 } from './types.ts'
 
@@ -187,6 +189,27 @@ export function mapRelease(wire: ProwlarrWireRelease, apiKey: string): ProwlarrR
   }
 }
 
+/**
+ * Normalize one `IndexerStatusResource`, returning an entry only when the
+ * indexer is currently backed off (`disabledTill` is in the future).
+ * @param wire - raw indexer status.
+ * @param nowMs - current epoch ms (for tests).
+ * @returns normalized backoff entry, or `undefined` when not backed off.
+ */
+export function mapIndexerStatus(wire: ProwlarrWireIndexerStatus, nowMs = Date.now()): ProwlarrIndexerBackoff | undefined {
+  if (typeof wire?.indexerId !== 'number') return undefined
+  const disabledTill = text(wire.disabledTill)
+  if (disabledTill === undefined) return undefined
+  const untilMs = Date.parse(disabledTill)
+  if (!Number.isFinite(untilMs) || untilMs <= nowMs) return undefined
+  const escalationLevel = count(wire.escalationLevel)
+  return {
+    indexerId: wire.indexerId,
+    disabledTill,
+    ...escalationLevel !== undefined ? { escalationLevel } : {},
+  }
+}
+
 /** Read-only Prowlarr v1 client. */
 export class ProwlarrClient {
   private searchChain: Promise<void> = Promise.resolve()
@@ -210,6 +233,21 @@ export class ProwlarrClient {
     return (body as ProwlarrWireIndexer[])
       .map(mapIndexer)
       .filter((indexer): indexer is ProwlarrIndexer => indexer !== undefined)
+  }
+
+  /**
+   * `GET /api/v1/indexerstatus`, returning only indexers currently backed off
+   * (`disabledTill` in the future).
+   * @param signal - caller cancellation.
+   * @returns active backoff entries.
+   */
+  async listIndexerStatuses(signal?: AbortSignal): Promise<ProwlarrIndexerBackoff[]> {
+    const body = await this.get('/api/v1/indexerstatus', new URLSearchParams(), signal)
+    if (!Array.isArray(body)) throw new ProwlarrError('Prowlarr returned a non-array indexer status list', 'PROWLARR_BAD_RESPONSE')
+    const nowMs = Date.now()
+    return (body as ProwlarrWireIndexerStatus[])
+      .map(entry => mapIndexerStatus(entry, nowMs))
+      .filter((entry): entry is ProwlarrIndexerBackoff => entry !== undefined)
   }
 
   /**

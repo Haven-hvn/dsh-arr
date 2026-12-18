@@ -67,6 +67,10 @@ export interface DownloadResult {
   files: DownloadedFile[]
   error?: string
   backend?: string
+  /** True when the torrent backend reports a stalled download (e.g. qBittorrent `stalledDL`). */
+  stalled?: boolean
+  /** Active connected peers/seeders reported by the torrent backend. */
+  peers?: number
 }
 
 /** Backend poll answer (Haven `ClientStatus` shape). */
@@ -76,6 +80,8 @@ export interface BackendStatus {
   contentPath?: string
   files: string[]
   error?: string
+  stalled?: boolean
+  peers?: number
 }
 
 /** A torrent payload: magnet URI or raw `.torrent` bytes. */
@@ -97,6 +103,8 @@ export interface StoredDownload {
   progress: number
   files: DownloadedFile[]
   error?: string
+  stalled?: boolean
+  peers?: number
   /**
    * Owning session id (`String(agent.id)` of the submitting agent).
    * Recovery is session-scoped: only this session may list or poll the

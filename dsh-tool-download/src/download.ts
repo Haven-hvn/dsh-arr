@@ -70,6 +70,8 @@ export interface DownloadServiceOptions {
   pollIntervalMs: number
   defaultWaitMs: number
   maxWaitMs: number
+  /** Fail a `0%` / `0`-peer stalled torrent after this many ms (0 disables). */
+  stallTimeoutMs?: number
   fetchFn?: FetchFn
 }
 
@@ -432,19 +434,44 @@ export class DownloadService {
       await this.store.put(updated)
       return this.render(updated)
     }
+    if (this.isStalledPastTimeout(record, current, Date.now())) {
+      const updated: StoredDownload = {
+        ...record,
+        state: 'failed',
+        progress: current.progress,
+        stalled: true,
+        peers: 0,
+        updatedAt: new Date().toISOString(),
+        error: 'download stalled at 0% with 0 active peers — dead swarm; try another release',
+      }
+      await this.store.put(updated)
+      return this.render(updated)
+    }
     // A live backend answer clears a stale record error (e.g. the
     // submit-uncertain note once the torrent is confirmed queued).
-    const { error: _stale, ...rest } = record
+    const { error: _stale, stalled: _oldStalled, peers: _oldPeers, ...rest } = record
     void _stale
+    void _oldStalled
+    void _oldPeers
     const updated: StoredDownload = {
       ...rest,
       state: current.state,
       progress: current.progress,
       updatedAt: new Date().toISOString(),
       ...(current.error !== undefined && current.error !== '' ? { error: current.error } : {}),
+      ...(current.stalled !== undefined ? { stalled: current.stalled } : {}),
+      ...(current.peers !== undefined ? { peers: current.peers } : {}),
     }
     await this.store.put(updated)
     return this.render(updated)
+  }
+
+  private isStalledPastTimeout(record: StoredDownload, current: BackendStatus, nowMs: number): boolean {
+    const timeoutMs = this.options.stallTimeoutMs ?? 0
+    if (timeoutMs <= 0) return false
+    if (current.stalled !== true || current.progress > 0 || (current.peers ?? 0) > 0) return false
+    const createdMs = Date.parse(record.createdAt)
+    return Number.isFinite(createdMs) && nowMs - createdMs >= timeoutMs
   }
 
   private render(record: StoredDownload): DownloadResult {
@@ -455,6 +482,8 @@ export class DownloadService {
       files: record.files,
       ...(record.error !== undefined ? { error: record.error } : {}),
       ...(record.backend !== 'direct' ? { backend: record.backend } : {}),
+      ...(record.stalled !== undefined ? { stalled: record.stalled } : {}),
+      ...(record.peers !== undefined ? { peers: record.peers } : {}),
     }
   }
 
@@ -710,7 +739,27 @@ export class DownloadService {
         await this.store.put(record)
         return this.render(record)
       }
-      record = { ...record, state: current.state, progress: current.progress, updatedAt: new Date().toISOString() }
+      if (this.isStalledPastTimeout(record, current, Date.now())) {
+        record = {
+          ...record,
+          state: 'failed',
+          progress: current.progress,
+          stalled: true,
+          peers: 0,
+          updatedAt: new Date().toISOString(),
+          error: 'download stalled at 0% with 0 active peers — dead swarm; try another release',
+        }
+        await this.store.put(record)
+        return this.render(record)
+      }
+      record = {
+        ...record,
+        state: current.state,
+        progress: current.progress,
+        updatedAt: new Date().toISOString(),
+        ...(current.stalled !== undefined ? { stalled: current.stalled } : {}),
+        ...(current.peers !== undefined ? { peers: current.peers } : {}),
+      }
       await this.store.put(record)
       if (Date.now() >= deadline) return this.render(record)
       try {
